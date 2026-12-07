@@ -6,7 +6,7 @@
 .pytest_cache
 .ruff_cache
 .mypy_cache
-.coverage
+.coverage*
 tests
 samples
 docs
