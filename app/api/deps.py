@@ -1,11 +1,21 @@
 from http import HTTPStatus
 from typing import Annotated
 
-from fastapi import Depends, File, HTTPException, UploadFile
+from fastapi import Depends, File, HTTPException, Request, UploadFile
 
+from app.clients.directory import DirectoryClient
 from app.config import Settings, get_settings
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def get_directory(request: Request) -> DirectoryClient:
+    """The shared upstream client created in the app lifespan."""
+    client: DirectoryClient = request.app.state.directory
+    return client
+
+
+DirectoryDep = Annotated[DirectoryClient, Depends(get_directory)]
 
 # Browsers send text/csv; Excel on Windows sends application/vnd.ms-excel; curl sends
 # application/octet-stream, so a .csv file name is accepted whatever the content type.
