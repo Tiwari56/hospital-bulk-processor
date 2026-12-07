@@ -1,0 +1,10 @@
+services:
+  api:
+    build: .
+    image: hospital-bulk-processor
+    ports:
+      - "8000:8000"
+    environment:
+      UPSTREAM_BASE_URL: ${UPSTREAM_BASE_URL:-https://hospital-directory.onrender.com}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    restart: unless-stopped
