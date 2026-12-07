@@ -13,3 +13,4 @@ docs
 *.pdf
 req.txt
 README.md
+.venv.nosync
