@@ -49,6 +49,9 @@ class JobStatus(StrEnum):
     ROLLED_BACK = "rolled_back"  # the batch was deleted from the Hospital Directory
 
 
+MAYBE_CREATED_NOTE = (
+    "The hospital may have been created anyway; a resume checks the batch before retrying it."
+)
 RESUMABLE = {JobStatus.PARTIALLY_FAILED, JobStatus.FAILED, JobStatus.ACTIVATION_FAILED}
 
 
@@ -188,7 +191,7 @@ class BulkProcessor:
         except UpstreamError as exc:
             row.status, row.error, row.maybe_created = (
                 RowStatus.FAILED,
-                exc.message,
+                f"{exc.message}. {MAYBE_CREATED_NOTE}" if exc.maybe_created else exc.message,
                 exc.maybe_created,
             )
         except Exception:  # one bad row must not sink the others

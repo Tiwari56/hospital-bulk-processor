@@ -96,7 +96,7 @@ class DirectoryClient:
                 max_connections=settings.global_concurrency,
                 max_keepalive_connections=settings.global_concurrency,
             ),
-            headers={"User-Agent": "hospital-bulk-processor/0.1"},
+            headers={"User-Agent": "hospital-bulk-processor/1.0"},
         )
         return cls(
             http,

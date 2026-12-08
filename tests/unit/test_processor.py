@@ -123,6 +123,10 @@ async def test_timed_out_create_not_in_batch_is_failed() -> None:
     assert job.status is JobStatus.PARTIALLY_FAILED
     assert job.rows[1].status is RowStatus.FAILED
     assert job.rows[1].maybe_created is True  # a resume checks the batch again first
+    assert job.rows[1].error == (
+        "ReadTimeout. The hospital may have been created anyway; "
+        "a resume checks the batch before retrying it."
+    )
 
 
 async def test_identical_rows_each_need_their_own_hospital() -> None:
