@@ -20,6 +20,8 @@ class FakeDirectory:
         self.lost_response: set[str] = set()
         self.activate_error: UpstreamError | None = None
         self.activate_count_offset = 0
+        self.delete_error: UpstreamError | None = None
+        self.delete_calls = 0
         self.in_flight = 0
         self.peak_in_flight = 0
 
@@ -62,6 +64,9 @@ class FakeDirectory:
         return [h for h in self.hospitals if h.creation_batch_id == batch_id]
 
     async def delete_batch(self, batch_id: UUID) -> int:
+        self.delete_calls += 1
+        if self.delete_error is not None:
+            raise self.delete_error
         before = len(self.hospitals)
         self.hospitals = [h for h in self.hospitals if h.creation_batch_id != batch_id]
         return before - len(self.hospitals)

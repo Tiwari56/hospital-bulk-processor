@@ -2,7 +2,7 @@ import asyncio
 import time
 from uuid import UUID
 
-from app.clients.directory import Hospital
+from app.clients.directory import Hospital, UpstreamError
 from app.services.csv_parser import HospitalRow
 from app.services.processor import BulkJob, BulkProcessor, JobStatus, RowStatus
 from tests.fakes import FakeDirectory, rejected, timed_out
@@ -255,3 +255,73 @@ def test_new_job_keeps_csv_warnings() -> None:
     job = BulkJob.new(rows("A"), warnings=["Row 2: Same hospital as row 1."])
 
     assert job.warnings == ["Row 2: Same hospital as row 1."]
+
+
+# --- Rollback -------------------------------------------------------------------------------
+
+
+async def rollback(directory: FakeDirectory, job: BulkJob) -> BulkJob:
+    await BulkProcessor(directory).rollback(job)
+    return job
+
+
+async def test_rollback_deletes_batch_and_marks_rows() -> None:
+    directory = FakeDirectory()
+    job = await run(directory, BulkJob.new(rows("A", "B")))
+
+    job = await rollback(directory, job)
+
+    assert job.status is JobStatus.ROLLED_BACK
+    assert job.batch_activated is False
+    assert directory.hospitals == []
+    assert all(r.status is RowStatus.ROLLED_BACK for r in job.rows)
+    assert job.processed == 0
+    assert job.warnings == []
+
+
+async def test_rollback_also_removes_hospitals_an_unsure_create_left() -> None:
+    class NoList(FakeDirectory):
+        async def list_batch(self, batch_id: UUID) -> list[Hospital]:
+            raise rejected("Upstream HTTP 503", status=503)
+
+    directory = NoList()
+    directory.lost_response.add("B")  # created upstream, but we could not confirm it
+    job = await run(directory, BulkJob.new(rows("A", "B")))
+
+    job = await rollback(directory, job)
+
+    assert directory.hospitals == []
+    assert job.warnings == ["Rollback deleted 2 hospitals; this upload had created 1."]
+
+
+async def test_failed_rollback_keeps_previous_status() -> None:
+    directory = FakeDirectory()
+    job = await run(directory, BulkJob.new(rows("A")))
+    directory.delete_error = rejected("Upstream HTTP 503", status=503)
+
+    try:
+        await rollback(directory, job)
+    except UpstreamError as exc:
+        assert exc.message == "Upstream HTTP 503"
+    else:
+        raise AssertionError("expected UpstreamError")
+
+    assert job.status is JobStatus.COMPLETED
+    assert len(directory.hospitals) == 1
+
+
+async def test_job_counts_as_running_while_rolling_back() -> None:
+    class SlowDelete(FakeDirectory):
+        async def delete_batch(self, batch_id: UUID) -> int:
+            await asyncio.sleep(0.05)
+            return await super().delete_batch(batch_id)
+
+    directory = SlowDelete()
+    job = await run(directory, BulkJob.new(rows("A")))
+
+    task = asyncio.create_task(rollback(directory, job))
+    await asyncio.sleep(0.01)
+
+    assert job.status is JobStatus.ROLLING_BACK
+    assert job.is_running
+    await task

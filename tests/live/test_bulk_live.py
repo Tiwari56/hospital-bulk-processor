@@ -62,3 +62,19 @@ async def test_async_upload_can_be_polled_to_completion() -> None:
             if "batch_id" in accepted:
                 await directory.delete_batch(UUID(accepted["batch_id"]))
             await directory.aclose()
+
+
+async def test_rollback_deletes_the_batch_upstream() -> None:
+    with TestClient(create_app()) as client:
+        body = client.post("/hospitals/bulk", files={"file": ("h.csv", CSV, "text/csv")}).json()
+        directory = DirectoryClient.from_settings(Settings(_env_file=None))
+        try:
+            assert body["status"] == "completed", body
+            response = client.delete(f"/hospitals/bulk/{body['batch_id']}")
+            assert response.status_code == 200, response.json()
+            assert response.json()["status"] == "rolled_back"
+            assert await directory.list_batch(UUID(body["batch_id"])) == []
+        finally:
+            if "batch_id" in body:
+                await directory.delete_batch(UUID(body["batch_id"]))
+            await directory.aclose()

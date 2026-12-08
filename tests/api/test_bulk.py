@@ -1,27 +1,10 @@
 import time
-from collections.abc import Iterator
-from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
 
-from app.api.deps import get_directory
+from tests.api.conftest import URL, post_csv, wait_until_done
 from tests.conftest import make_csv
 from tests.fakes import FakeDirectory, rejected
-
-URL = "/hospitals/bulk"
-
-
-@pytest.fixture
-def directory(client: TestClient) -> Iterator[FakeDirectory]:
-    fake = FakeDirectory()
-    client.app.dependency_overrides[get_directory] = lambda: fake  # type: ignore[attr-defined]
-    yield fake
-
-
-def post_csv(client: TestClient, data: bytes) -> tuple[int, dict]:  # type: ignore[type-arg]
-    response = client.post(URL, files={"file": ("hospitals.csv", data, "text/csv")})
-    return response.status_code, response.json()
 
 
 def test_creates_and_activates_batch(client: TestClient, directory: FakeDirectory) -> None:
@@ -104,16 +87,6 @@ def test_not_a_csv_is_415(client: TestClient, directory: FakeDirectory) -> None:
 
 
 # --- Async mode and the status endpoint ----------------------------------------------------
-
-
-def wait_until_done(client: TestClient, url: str, timeout: float = 3.0) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        body: dict[str, Any] = client.get(url).json()
-        if body["status"] != "processing":
-            return body
-        time.sleep(0.02)
-    raise AssertionError("job did not finish")
 
 
 def test_async_mode_returns_202_then_status_url_shows_result(

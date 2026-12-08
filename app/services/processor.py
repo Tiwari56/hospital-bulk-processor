@@ -2,7 +2,8 @@
 
 A BulkJob holds the state of one upload. `BulkProcessor.run` only touches rows that are still
 pending or failed, so running it again on the same job resumes it: created rows are kept, failed
-ones are retried, and activation happens once nothing is missing.
+ones are retried, and activation happens once nothing is missing. `BulkProcessor.rollback`
+deletes the whole batch upstream.
 """
 
 import asyncio
@@ -27,6 +28,7 @@ class HospitalDirectory(Protocol):
     async def create_hospital(self, row: HospitalRow, batch_id: UUID) -> Hospital: ...
     async def activate_batch(self, batch_id: UUID) -> int: ...
     async def list_batch(self, batch_id: UUID) -> list[Hospital]: ...
+    async def delete_batch(self, batch_id: UUID) -> int: ...
 
 
 class RowStatus(StrEnum):
@@ -34,6 +36,7 @@ class RowStatus(StrEnum):
     CREATED = "created"  # exists upstream, still inactive
     CREATED_AND_ACTIVATED = "created_and_activated"
     FAILED = "failed"
+    ROLLED_BACK = "rolled_back"  # deleted from the Hospital Directory
 
 
 class JobStatus(StrEnum):
@@ -42,6 +45,11 @@ class JobStatus(StrEnum):
     PARTIALLY_FAILED = "partially_failed"  # some rows created, some failed; not activated
     FAILED = "failed"  # no row could be created, or processing stopped on an internal error
     ACTIVATION_FAILED = "activation_failed"  # every row created, activation call failed
+    ROLLING_BACK = "rolling_back"
+    ROLLED_BACK = "rolled_back"  # the batch was deleted from the Hospital Directory
+
+
+RESUMABLE = {JobStatus.PARTIALLY_FAILED, JobStatus.FAILED, JobStatus.ACTIVATION_FAILED}
 
 
 @dataclass
@@ -86,8 +94,8 @@ class BulkJob:
 
     @property
     def is_running(self) -> bool:
-        """Processing now, or accepted and about to start."""
-        return self.status is JobStatus.PROCESSING
+        """Processing or rolling back now, or accepted and about to start."""
+        return self.status in (JobStatus.PROCESSING, JobStatus.ROLLING_BACK)
 
     @property
     def elapsed_seconds(self) -> float:
@@ -140,6 +148,28 @@ class BulkProcessor:
             },
         )
         return job
+
+    async def rollback(self, job: BulkJob) -> None:
+        """Delete every hospital of the batch, including any an unsure create left behind.
+
+        If the delete call fails, the job keeps its previous status and the UpstreamError is
+        raised; deleting is idempotent, so the caller can simply try again.
+        """
+        previous, created = job.status, job.processed
+        job.status = JobStatus.ROLLING_BACK
+        try:
+            deleted = await self._directory.delete_batch(job.batch_id)
+        except BaseException:
+            job.status = previous
+            raise
+        if deleted != created:
+            job.warnings.append(
+                f"Rollback deleted {deleted} hospitals; this upload had created {created}."
+            )
+        for row in job.rows:
+            row.status, row.maybe_created = RowStatus.ROLLED_BACK, False
+        job.status, job.batch_activated, job.error = JobStatus.ROLLED_BACK, False, None
+        logger.info("bulk rollback", extra={"batch_id": str(job.batch_id), "deleted": deleted})
 
     async def _create_missing_rows(self, job: BulkJob) -> None:
         limit = asyncio.Semaphore(self._job_concurrency)
