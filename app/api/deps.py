@@ -5,6 +5,7 @@ from fastapi import Depends, File, HTTPException, Request, UploadFile
 
 from app.clients.directory import DirectoryClient
 from app.config import Settings, get_settings
+from app.services.jobs import JobRunner, JobStore
 from app.services.processor import BulkProcessor
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -24,6 +25,22 @@ def get_processor(directory: DirectoryDep, settings: SettingsDep) -> BulkProcess
 
 
 ProcessorDep = Annotated[BulkProcessor, Depends(get_processor)]
+
+
+def get_job_store(request: Request) -> JobStore:
+    store: JobStore = request.app.state.jobs
+    return store
+
+
+JobStoreDep = Annotated[JobStore, Depends(get_job_store)]
+
+
+def get_runner(request: Request) -> JobRunner:
+    runner: JobRunner = request.app.state.runner
+    return runner
+
+
+RunnerDep = Annotated[JobRunner, Depends(get_runner)]
 
 # Browsers send text/csv; Excel on Windows sends application/vnd.ms-excel; curl sends
 # application/octet-stream, so a .csv file name is accepted whatever the content type.

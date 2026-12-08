@@ -51,15 +51,14 @@ class BulkResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
     @classmethod
-    def from_job(cls, job: BulkJob, csv_warnings: list[Issue] | None = None) -> "BulkResult":
-        warnings = [f"Row {w.row}: {w.message}" for w in csv_warnings or []] + job.warnings
+    def from_job(cls, job: BulkJob) -> "BulkResult":
         return cls(
             batch_id=job.batch_id,
             status=job.status,
             total_hospitals=job.total,
             processed_hospitals=job.processed,
             failed_hospitals=job.failed,
-            processing_time_seconds=round(job.processing_seconds, 2),
+            processing_time_seconds=round(job.elapsed_seconds, 2),
             batch_activated=job.batch_activated,
             hospitals=[
                 HospitalResult(
@@ -72,5 +71,20 @@ class BulkResult(BaseModel):
                 for r in job.rows
             ],
             error=job.error,
-            warnings=warnings,
+            warnings=job.warnings,
         )
+
+
+class BulkAccepted(BaseModel):
+    """An upload accepted for processing in the background (`?mode=async`)."""
+
+    batch_id: UUID
+    status: JobStatus
+    total_hospitals: int
+    status_url: str = Field(description="Poll this URL (GET) for progress and the final result.")
+    warnings: list[str] = Field(default_factory=list)
+
+
+def csv_warnings(issues: list[Issue]) -> list[str]:
+    """CSV warnings as the one-line form used in bulk responses."""
+    return [f"Row {w.row}: {w.message}" for w in issues]

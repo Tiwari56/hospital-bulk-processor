@@ -1,3 +1,4 @@
+import asyncio
 import time
 from uuid import UUID
 
@@ -220,3 +221,37 @@ async def test_unsure_rows_stay_failed_when_batch_cannot_be_read() -> None:
 
     assert job.status is JobStatus.PARTIALLY_FAILED
     assert job.rows[1].maybe_created is True
+
+
+# --- Internal errors and live progress ------------------------------------------------------
+
+
+async def test_internal_error_ends_job_as_failed_not_processing() -> None:
+    class Broken(FakeDirectory):
+        async def activate_batch(self, batch_id: UUID) -> int:
+            raise RuntimeError("bug")
+
+    job = await run(Broken(), BulkJob.new(rows("A")))
+
+    assert job.status is JobStatus.FAILED
+    assert job.error == "Internal error: processing stopped."
+    assert job.run_started is None
+
+
+async def test_elapsed_time_grows_while_running() -> None:
+    job = BulkJob.new(rows("A"))
+    task = asyncio.create_task(run(FakeDirectory(delay=0.2), job))
+    await asyncio.sleep(0.1)
+
+    assert job.is_running
+    assert job.processing_seconds == 0.0
+    assert 0.05 < job.elapsed_seconds < 0.2
+    await task
+    assert not job.is_running
+    assert job.elapsed_seconds == job.processing_seconds >= 0.2
+
+
+def test_new_job_keeps_csv_warnings() -> None:
+    job = BulkJob.new(rows("A"), warnings=["Row 2: Same hospital as row 1."])
+
+    assert job.warnings == ["Row 2: Same hospital as row 1."]

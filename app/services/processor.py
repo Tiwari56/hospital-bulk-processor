@@ -40,7 +40,7 @@ class JobStatus(StrEnum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     PARTIALLY_FAILED = "partially_failed"  # some rows created, some failed; not activated
-    FAILED = "failed"  # no row could be created
+    FAILED = "failed"  # no row could be created, or processing stopped on an internal error
     ACTIVATION_FAILED = "activation_failed"  # every row created, activation call failed
 
 
@@ -73,14 +73,27 @@ class BulkJob:
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
-    processing_seconds: float = 0.0  # summed over every run (first run plus resumes)
+    processing_seconds: float = 0.0  # summed over every finished run (first run plus resumes)
+    run_started: float | None = field(default=None, repr=False)  # perf_counter while running
 
     @classmethod
-    def new(cls, rows: Iterable[HospitalRow]) -> "BulkJob":
+    def new(cls, rows: Iterable[HospitalRow], warnings: Iterable[str] = ()) -> "BulkJob":
         return cls(
             batch_id=uuid4(),
             rows=[RowResult(r.row, r.name, r.address, r.phone) for r in rows],
+            warnings=list(warnings),
         )
+
+    @property
+    def is_running(self) -> bool:
+        """Processing now, or accepted and about to start."""
+        return self.status is JobStatus.PROCESSING
+
+    @property
+    def elapsed_seconds(self) -> float:
+        """Processing time so far, including the run in progress."""
+        current = time.perf_counter() - self.run_started if self.run_started is not None else 0.0
+        return self.processing_seconds + current
 
     @property
     def total(self) -> int:
@@ -101,7 +114,7 @@ class BulkProcessor:
         self._job_concurrency = job_concurrency
 
     async def run(self, job: BulkJob) -> BulkJob:
-        started = time.perf_counter()
+        job.run_started = started = time.perf_counter()
         job.status, job.error = JobStatus.PROCESSING, None
         try:
             await self._recover_maybe_created(job)  # on resume: rows an earlier run left unsure
@@ -111,8 +124,12 @@ class BulkProcessor:
                 job.status = JobStatus.PARTIALLY_FAILED if job.processed else JobStatus.FAILED
             else:
                 await self._activate(job)
+        except Exception:  # a bug must not leave the job "processing" forever
+            logger.exception("bulk run stopped", extra={"batch_id": str(job.batch_id)})
+            job.status, job.error = JobStatus.FAILED, "Internal error: processing stopped."
         finally:
             job.processing_seconds += time.perf_counter() - started
+            job.run_started = None
         logger.info(
             "bulk run finished",
             extra={

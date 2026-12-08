@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     max_attempts: int = Field(default=3, ge=1)
     backoff_base_seconds: float = Field(default=0.5, ge=0)
 
+    # Jobs (kept in memory) and background processing.
+    max_stored_jobs: int = Field(default=1000, ge=1)
+    shutdown_grace_seconds: float = Field(default=20.0, ge=0)  # Render allows 30 s after SIGTERM
+
     log_level: str = "INFO"
 
 
